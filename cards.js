@@ -1,0 +1,102 @@
+'use strict';
+(()=>{
+ const key='kruger-financas-cartoes-v1';
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const money=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(v/100);
+ const localDate=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+ const dateOK=s=>/^\d{4}-\d{2}-\d{2}$/.test(s||'')&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+ const monthOK=s=>/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(s||'');
+ const displayDate=s=>s?esc(s.split('-').reverse().join('/')):'—';
+ const monthAt=(start,offset)=>{const [y,m]=start.split('-').map(Number),n=m-1+offset;return (y+Math.floor(n/12))+'-'+String(n%12+1).padStart(2,'0');};
+ const monthText=s=>esc(s.split('-').reverse().join('/'));
+ const parseCents=s=>{if(!/^\d{1,9}[.,]?\d{0,2}$/.test(s)||!/^(?:\d{1,9})(?:[.,]\d{1,2})?$/.test(s))return 0;const [a,b='']=s.split(/[.,]/);return Number(a)*100+Number(b.padEnd(2,'0'));};
+ function load(){const raw=localStorage.getItem(key);if(!raw)return {cards:[],purchases:[]};const x=JSON.parse(raw);if(!x||!Array.isArray(x.cards)||!Array.isArray(x.purchases))throw Error('Cadastro inválido');return x;}
+ const sum=(a,fn)=>a.reduce((n,x)=>n+fn(x),0);
+ const historical='historico';
+ const installments=p=>Array.from({length:p.count},(_,i)=>({i,month:monthAt(p.firstMonth,i),cents:Math.floor(p.total/p.count)+(i<p.total%p.count?1:0),paidAt:p.paid?.[i]||''}));
+ const scopes={pessoal:'Pessoal',pj:'PJ'};
+ const scopeName=p=>Object.hasOwn(scopes,p.scope)?scopes[p.scope]:'Área não informada';
+ function breakdown(month,cardId='all'){
+  let state;try{state=load();}catch{return '<div class="card"><h2>Faturas dos cartões</h2><p>Não foi possível ler os cartões neste navegador.</p></div>';}
+  const slices=state.purchases.filter(p=>cardId==='all'||p.cardId===cardId).flatMap(p=>installments(p).filter(x=>x.month===month).map(x=>({...x,scope:p.scope,count:p.count})));
+  const subtotals=[['Total',slices],['Pessoal',slices.filter(x=>x.scope==='pessoal')],['PJ',slices.filter(x=>x.scope==='pj')],['Área não informada',slices.filter(x=>!Object.hasOwn(scopes,x.scope))]];
+  return `<div class="card"><h2>Faturas dos cartões no mês</h2><p>Mostra cada parcela na sua fatura. Estes valores não são somados ao caixa geral, para evitar duplicidade.</p><div class="scroll"><table><thead><tr><th>Área</th><th>Total</th><th>À vista</th><th>Parcelado</th></tr></thead><tbody>${subtotals.map(([label,list])=>{const cash=sum(list.filter(x=>x.count===1),x=>x.cents),split=sum(list.filter(x=>x.count>1),x=>x.cents);return `<tr><th scope="row">${label}</th><td>${money(cash+split)}</td><td>${money(cash)}</td><td>${money(split)}</td></tr>`;}).join('')}</tbody></table></div></div>`;
+ }
+ let selected='all';
+ function render(root,month){
+  let state;
+  try{state=load();}catch{root.innerHTML='<div class="card" role="alert">Não foi possível ler os dados dos cartões. Nenhum cadastro foi sobrescrito.</div>';return;}
+  const {cards,purchases}=state, byCard=id=>cards.find(c=>c.id===id);
+  if(!byCard(selected))selected='all';
+  const visible=purchases.filter(p=>selected==='all'||p.cardId===selected);
+  const rows=visible.flatMap(p=>installments(p).filter(i=>i.month===month).map(i=>({...i,p}))).sort((a,b)=>a.p.date.localeCompare(b.p.date)||a.p.label.localeCompare(b.p.label));
+  const total=sum(rows,r=>r.cents), paid=sum(rows.filter(r=>r.paidAt),r=>r.cents);
+  const future=sum(visible.flatMap(installments).filter(r=>r.month>month&&!r.paidAt),r=>r.cents);
+  const opts=cards.map(c=>`<option value="${esc(c.id)}" ${selected===c.id?'selected':''}>${esc(c.name)}</option>`).join('');
+  root.innerHTML=`<div class="card"><div class="toolbar"><label>Cartão<select id="credit-filter"><option value="all">Todos os cartões</option>${opts}</select></label><button id="new-card">Cadastrar cartão</button></div><p>O mês de referência é o mês da fatura. Este controle não lança pagamentos automaticamente no caixa de Pessoal, Engenharia ou Imóveis.</p></div>
+  <div class="stats"><div class="card">Total da fatura<strong data-card-total>${money(total)}</strong></div><div class="card">Pago na fatura<strong>${money(paid)}</strong></div><div class="card">Pendente na fatura<strong>${money(total-paid)}</strong></div><div class="card">Parcelas futuras em aberto<strong>${money(future)}</strong></div></div>
+  ${breakdown(month,selected)}
+  ${cards.length?`<div class="card"><h2>Nova compra</h2><form id="credit-purchase"><label>Cartão da compra<select name="cardId" required><option value="">Selecione</option>${opts}</select></label><label>Área da compra<select name="scope"><option value="pessoal">Pessoal</option><option value="pj">PJ</option></select></label><label>Descrição<input name="label" maxlength="180" required></label><label>Data da compra<input name="date" type="date" value="${localDate()}" required></label><label>Valor total (R$)<input name="value" inputmode="decimal" placeholder="0,00" required></label><label>Forma<select name="type"><option value="cash">À vista</option><option value="split">Parcelada</option></select></label><label id="credit-count" hidden>Número de parcelas<input name="count" type="number" min="2" max="120" step="1" value="2"></label><label id="credit-prior" hidden>Parcelas já pagas<input name="priorPaid" type="number" min="0" step="1" value="0" aria-describedby="prior-hint"><small id="prior-hint">Marca as primeiras parcelas como pagas, sem inventar datas.</small></label><label>Primeira fatura<input name="firstMonth" type="month" value="${esc(month)}" required></label><button>Salvar compra</button></form><p id="credit-status" role="status"></p></div>`:'<div class="card"><p>Cadastre o primeiro cartão para lançar compras.</p></div>'}
+  <div class="card"><h2>Parcelas da fatura · ${monthText(month)}</h2><div class="scroll"><table><thead><tr><th>Compra</th><th>Cartão</th><th>Parcela</th><th>Valor</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.p.label)}</td><td>${esc(byCard(r.p.cardId)?.name)}<br><small>${scopeName(r.p)}</small></td><td>${r.i+1}/${r.p.count}</td><td>${money(r.cents)}</td><td>${r.paidAt===historical?'Paga antes do cadastro':r.paidAt?'Paga em '+displayDate(r.paidAt):'Pendente'}</td><td><button class="${r.paidAt?'secondary':''}" data-payment="${esc(r.p.id)}" data-index="${r.i}">${r.paidAt?'Desfazer baixa':'Dar baixa'}</button></td></tr>`).join('')}</tbody></table></div>${rows.length?'':'<p>Nenhuma parcela nesta fatura.</p>'}</div>
+  <div class="card"><h2>Compras e parcelas restantes</h2><div class="scroll"><table><thead><tr><th>Compra</th><th>Cartão</th><th>Data</th><th>Total</th><th>Parcelas</th><th>Pagas</th><th>Faltam</th><th>Próxima</th><th>Ação</th></tr></thead><tbody>${visible.map(p=>{const pieces=installments(p), done=pieces.filter(r=>r.paidAt).length, next=pieces.find(r=>!r.paidAt);return `<tr><td>${esc(p.label)}</td><td>${esc(byCard(p.cardId)?.name)}<br><small>${scopeName(p)}</small></td><td>${displayDate(p.date)}</td><td>${money(p.total)}</td><td>${p.count===1?'1 · À vista':p.count+' · Parcelada'}</td><td>${done}</td><td>${p.count-done}</td><td>${next?(next.i+1)+'/'+p.count+' · '+monthText(next.month):'Quitada'}</td><td><div class="toolbar">${next?`<button data-pay-next="${esc(p.id)}">Quitar parcelas</button>`:''}${done?'':`<button class="secondary" data-remove-purchase="${esc(p.id)}">Excluir compra</button>`}</div></td></tr>`;}).join('')}</tbody></table></div>${visible.length?'':'<p>Nenhuma compra cadastrada.</p>'}</div>`;
+  const status=message=>{const n=root.querySelector('#credit-status');if(n)n.textContent=message;};
+  const save=(update,onError)=>{
+   try{const latest=load(), next=update(latest);localStorage.setItem(key,JSON.stringify(next));return true;}catch(e){onError(e.message||'Não foi possível salvar.');return false;}
+  };
+  function dialog(title,body,action,onSubmit){
+   const d=document.createElement('dialog');d.innerHTML=`<form class="settlement-form"><h2>${esc(title)}</h2>${body}<p role="alert" hidden></p><div class="toolbar"><button class="secondary" type="button">Cancelar</button><button>${esc(action)}</button></div></form>`;
+   document.body.append(d);d.addEventListener('close',()=>d.remove(),{once:true});d.querySelector('[type="button"]').onclick=()=>d.close();
+   d.querySelector('form').onsubmit=e=>{e.preventDefault();const n=d.querySelector('[role="alert"]');const fail=m=>{n.textContent=m;n.hidden=false;};if(onSubmit(new FormData(e.target),fail)){d.close();render(root,month);}};
+   d.showModal();
+  }
+  root.querySelector('#credit-filter').onchange=e=>{selected=e.target.value;render(root,month);};
+  root.querySelector('#new-card').onclick=()=>dialog('Cadastrar cartão','<label>Nome do cartão<input name="name" required maxlength="60" placeholder="Ex.: Cartão pessoal"></label><p>Informe um apelido. Não coloque o número completo nem o código de segurança.</p>','Salvar cartão',(d,fail)=>{
+   const name=d.get('name').trim(),id=crypto.randomUUID();if(!name){fail('Informe um nome.');return false;}
+   const ok=save(s=>{if(s.cards.some(c=>c.name.toLocaleLowerCase('pt-BR')===name.toLocaleLowerCase('pt-BR')))throw Error('Já existe um cartão com esse nome.');return {...s,cards:[...s.cards,{id,name}]};},fail);
+   if(ok)selected=id;return ok;
+  });
+  const form=root.querySelector('#credit-purchase');
+  if(form){
+   const n=form.elements.count, prior=form.elements.priorPaid, sync=()=>{const split=form.elements.type.value==='split';root.querySelector('#credit-count').hidden=!split;root.querySelector('#credit-prior').hidden=!split;n.disabled=!split;n.required=split;prior.disabled=!split;prior.required=split;prior.max=String(n.valueAsNumber||0);};form.elements.type.onchange=sync;n.addEventListener('input',sync);sync();
+   form.onsubmit=e=>{
+    e.preventDefault();const d=new FormData(form),cardId=d.get('cardId'),scope=d.get('scope'),label=d.get('label').trim(),date=d.get('date'),firstMonth=d.get('firstMonth'),total=parseCents(d.get('value').trim()),count=d.get('type')==='split'?Number(d.get('count')):1;
+    if(!byCard(cardId)||!Object.hasOwn(scopes,scope)||!label||!dateOK(date)||!monthOK(firstMonth)||!total||!Number.isInteger(count)||count<1||count>120||total<count){status('Confira o cartão, a data, o valor e o número de parcelas.');return;}
+    const priorPaid=d.get('type')==='split'?Number(d.get('priorPaid')):0;
+    if(!Number.isInteger(priorPaid)||priorPaid<0||priorPaid>count){status('As parcelas já pagas não podem exceder o total da compra.');return;}
+    if(firstMonth<date.slice(0,7)){status('A primeira fatura não pode ser anterior ao mês da compra.');return;}
+    if(!save(s=>{if(!s.cards.some(c=>c.id===cardId))throw Error('Cartão não encontrado.');return {...s,purchases:[...s.purchases,{id:crypto.randomUUID(),cardId,scope,label,date,total,count,firstMonth,paid:Object.fromEntries(Array.from({length:priorPaid},(_,i)=>[i,historical]))}]};},status))return;
+    selected=cardId;render(root,month);status('Compra cadastrada. As parcelas aparecem nos meses de cada fatura.');
+   };
+  }
+  root.querySelectorAll('[data-payment]').forEach(button=>button.onclick=()=>{
+   const {payment:id,index:indexValue}=button.dataset,i=Number(indexValue),p=purchases.find(x=>x.id===id),piece=p&&installments(p)[i];if(!piece)return;
+   if(piece.paidAt&&!confirm('Desfazer a baixa desta parcela?'))return;
+   const change=(date,fail)=>save(s=>{const found=s.purchases.find(x=>x.id===id);if(!found||i<0||i>=found.count)throw Error('Parcela não encontrada.');const paid={...found.paid};if(date){if(paid[i])throw Error('A parcela já está paga.');paid[i]=date;}else delete paid[i];return {...s,purchases:s.purchases.map(x=>x.id===id?{...x,paid}:x)};},fail);
+   if(piece.paidAt){if(change('',status))render(root,month);return;}
+   dialog('Dar baixa na parcela',`<p>${esc(p.label)} · ${i+1}/${p.count} · ${money(piece.cents)}</p><label>Data do pagamento<input name="paidAt" type="date" value="${localDate()}" max="${localDate()}" required></label>`,'Confirmar baixa',(d,fail)=>{const date=d.get('paidAt');if(!dateOK(date)||date>localDate()){fail('Informe uma data válida.');return false;}return change(date,fail);});
+  });
+  root.querySelectorAll('[data-pay-next]').forEach(button=>button.onclick=()=>{
+   const id=button.dataset.payNext,p=purchases.find(x=>x.id===id);if(!p)return;
+   const pending=installments(p).filter(x=>!x.paidAt);if(!pending.length)return;
+   dialog('Quitar parcelas',`<p>${esc(p.label)} · ${pending.length} pendente(s)</p><label>Quantas próximas parcelas foram pagas?<input name="quantity" type="number" min="1" max="${pending.length}" step="1" value="1" required></label><p id="credit-batch-preview" aria-live="polite"></p><label>Data do pagamento<input name="paidAt" type="date" value="${localDate()}" max="${localDate()}" required></label>`,'Registrar quitação',(d,fail)=>{
+    const date=d.get('paidAt'),n=Number(d.get('quantity'));
+    if(!dateOK(date)||date>localDate()||!Number.isInteger(n)||n<1||n>pending.length){fail('Confira a data e a quantidade de parcelas.');return false;}
+    const picked=pending.slice(0,n).map(x=>x.i);
+    return save(s=>{const current=s.purchases.find(x=>x.id===id);
+     if(!current||picked.some(i=>i>=current.count||current.paid?.[i]))throw Error('As parcelas mudaram. Feche e confira as parcelas pendentes.');
+     const paid={...current.paid};for(const i of picked)paid[i]=date;
+     return {...s,purchases:s.purchases.map(x=>x.id===id?{...x,paid}:x)};
+    },fail);
+   });
+   const q=document.querySelector('dialog [name="quantity"]'), summary=document.querySelector('#credit-batch-preview');
+   const preview=()=>{const n=q.valueAsNumber,items=Number.isInteger(n)&&n>=1&&n<=pending.length?pending.slice(0,n):[];summary.textContent=items.length?'Parcelas '+items.map(x=>(x.i+1)+'/'+p.count).join(', ')+' · '+money(sum(items,x=>x.cents)):'';};
+   q.addEventListener('input',preview);preview();
+  });
+  root.querySelectorAll('[data-remove-purchase]').forEach(button=>button.onclick=()=>{
+   if(!confirm('Excluir a compra e todas as parcelas pendentes?'))return;
+   const id=button.dataset.removePurchase;
+   if(save(s=>{const p=s.purchases.find(x=>x.id===id);if(!p||Object.values(p.paid??{}).some(Boolean))throw Error('Não é possível excluir compra com parcelas pagas.');return {...s,purchases:s.purchases.filter(x=>x.id!==id)};},status))render(root,month);
+  });
+ }
+ window.KrugerCards={render,breakdown};
+})();

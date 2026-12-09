@@ -1,0 +1,158 @@
+'use strict';
+const labels={visao:'Visão geral',pessoal:'Pessoal',cartoes:'Cartões de crédito',engenharia:'Engenharia',imoveis:'Imóveis e Prédios',investimentos:'Investimentos',relatorios:'Relatórios'};
+const areas=['pessoal','engenharia','imoveis']; const root=document.querySelector('#principal'); const f=document.querySelector('#month');
+const now=new Date();f.value=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+let entries=[];let storageOk=true;try{const raw=localStorage.getItem('kruger-financas-lancamentos-v1');if(raw){entries=JSON.parse(raw);if(!Array.isArray(entries))throw Error();}}catch{storageOk=false;entries=[];}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=c=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(c/100);
+const iso=s=>/^\d{4}-\d{2}-\d{2}$/.test(s||'')&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+const settled=e=>e.kind==='Pago'||e.kind==='Recebido';
+const actual=e=>settled(e)?(e.settledAt||e.date):'';
+const inMonth=d=>Boolean(d?.startsWith(f.value+'-'));
+const brDate=d=>d?esc(d.split('-').reverse().join('/')):'—';
+function getPage(){const s=location.hash.slice(1);return Object.hasOwn(labels,s)?s:'visao';}
+function getRows(area){return entries.filter(e=>(inMonth(e.date)||inMonth(actual(e)))&&(!area||e.area===area)).sort((a,b)=>a.date.localeCompare(b.date));}
+const sum=(rows,kind)=>rows.filter(e=>e.kind===kind).reduce((a,e)=>a+e.cents,0);
+function write(next){try{if(!storageOk) return false;localStorage.setItem('kruger-financas-lancamentos-v1',JSON.stringify(next));entries=next;return true;}catch{return false;}}
+const propertyKey='kruger-financas-imoveis-v1';
+let properties=[], propertyStorageOk=true, propertyFilter='all', reportFilter='all';
+try{const raw=localStorage.getItem(propertyKey);if(raw){properties=JSON.parse(raw);if(!Array.isArray(properties)||properties.some(p=>!p||typeof p.id!=='string'||typeof p.name!=='string'))throw Error();}}catch{propertyStorageOk=false;properties=[];}
+const findProperty=id=>properties.find(p=>p.id===id);
+const propertyName=e=>findProperty(e.propertyId)?.name||'Sem imóvel vinculado';
+const propOpts=(selected)=>properties.map(p=>`<option value="${esc(p.id)}" ${p.id===selected?'selected':''}>${esc(p.name)}</option>`).join('');
+const propertyMatches=(e,filter)=>filter==='all'||e.area==='imoveis'&&(filter==='unlinked'?!findProperty(e.propertyId):e.propertyId===filter);
+function propertyDialog(entry){
+ const dialog=document.createElement('dialog');
+ dialog.innerHTML=entry?`<form class="settlement-form"><h2>Vincular imóvel</h2><p>${esc(entry.description)}</p><label>Imóvel<select name="propertyId" required><option value="">Selecione o imóvel</option>${propOpts(entry.propertyId)}</select></label><p role="alert" class="property-error" hidden></p><div class="toolbar"><button type="button" class="secondary">Cancelar</button><button>Salvar vínculo</button></div></form>`:`<form class="settlement-form"><h2>Cadastrar imóvel</h2><label>Nome do imóvel<input name="name" placeholder="Ex.: Edifício Centro" maxlength="100" required></label><label>Endereço (opcional)<input name="address" maxlength="220"></label><p role="alert" class="property-error" hidden></p><div class="toolbar"><button type="button" class="secondary">Cancelar</button><button>Salvar imóvel</button></div></form>`;
+ document.body.append(dialog);
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ dialog.querySelector('button[type=button]').onclick=()=>dialog.close();
+ dialog.querySelector('form').onsubmit=ev=>{
+  ev.preventDefault();const d=new FormData(ev.target),error=dialog.querySelector('.property-error');
+  const fail=message=>{error.textContent=message;error.hidden=false;};
+  if(entry){
+   const propertyId=d.get('propertyId');
+   if(!findProperty(propertyId))return fail('Selecione um imóvel cadastrado.');
+   if(!write(entries.map(e=>e.id===entry.id?{...e,propertyId}:e)))return fail('Não foi possível salvar o vínculo.');
+  }else{
+   const name=d.get('name').trim(),address=d.get('address').trim(),fold=v=>v.trim().toLocaleLowerCase('pt-BR');
+   if(!name)return fail('Informe o nome do imóvel.');
+   if(properties.some(p=>fold(p.name)===fold(name)))return fail('Já existe um imóvel com esse nome.');
+   if(!propertyStorageOk)return fail('O cadastro não pôde ser carregado. Nenhum dado foi sobrescrito.');
+   const id=crypto.randomUUID(), next=[...properties,{id,name,address}];
+   try{localStorage.setItem(propertyKey,JSON.stringify(next));properties=next;propertyFilter=id;}catch{return fail('Não foi possível salvar o imóvel neste navegador.');}
+  }
+  dialog.close();render();
+ };
+ dialog.showModal();
+}
+const outgoing=e=>e.kind==='Pago'||e.kind==='A pagar';
+const paymentLabels={cash:'À vista',split:'Parcelado',unknown:'Sem classificação'};
+const paymentMode=e=>Object.hasOwn(paymentLabels,e.paymentMode)?e.paymentMode:'unknown';
+const paymentLabel=e=>outgoing(e)?paymentLabels[paymentMode(e)]+(e.installment?` · ${e.installment.number}/${e.installment.count}`:''):'—';
+function nextDue(date,offset){
+ const [year,month,day]=date.split('-').map(Number),n=month-1+offset,y=year+Math.floor(n/12),m=n%12;
+ const last=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+ return [String(y).padStart(4,'0'),String(m+1).padStart(2,'0'),String(Math.min(day,last)).padStart(2,'0')].join('-');
+}
+function paymentTotals(rows){
+ return rows.filter(outgoing).reduce((t,e)=>{t[paymentMode(e)]+=e.cents;return t;},{cash:0,split:0,unknown:0});
+}
+function breakdown(title,rows,note){
+ return `<div class="card"><h2>${esc(title)}</h2><p>${esc(note)}</p><div class="scroll"><table><thead><tr><th>Área</th><th>Total</th><th>À vista</th><th>Parcelado</th><th>Sem classificação</th></tr></thead><tbody>${rows.map(([label,t])=>`<tr><th scope="row">${esc(label)}</th><td>${money(t.cash+t.split+t.unknown)}</td><td>${money(t.cash)}</td><td>${money(t.split)}</td><td>${money(t.unknown)}</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+const byArea=(list,area)=>list.filter(e=>e.area===area);
+function render(){
+ const p=getPage(), isInvest=p==='investimentos';
+ const [year,month]=f.value.split('-').map(Number);
+ const formatted=year&&month?new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(year,month-1,15))):'Escolher mês';
+ document.querySelector('#month-display').textContent=formatted.charAt(0).toLocaleUpperCase('pt-BR')+formatted.slice(1);
+ document.querySelector('#title').textContent=labels[p]; document.querySelector('#month-label').hidden=isInvest;
+ document.querySelectorAll('nav a').forEach(a=>a.getAttribute('href')==='#'+p?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+ document.querySelector('#invest').hidden=!isInvest;root.hidden=isInvest;
+ if(isInvest){const m=document.querySelector('#module');if(!m.hasAttribute('src'))m.src='modulos/investimentos/original.html';return;}
+ if(p==='cartoes'){window.KrugerCards.render(root,f.value);return;}
+ const area=areas.includes(p)?p:null, showProperty=p==='imoveis'||p==='relatorios', propFilter=p==='imoveis'?propertyFilter:p==='relatorios'?reportFilter:'all', rows=getRows(area).filter(e=>propertyMatches(e,propFilter)), cash=rows.filter(e=>inMonth(actual(e))), inc=sum(cash,'Recebido'), exp=sum(cash,'Pago'), open=sum(rows.filter(e=>inMonth(e.date)),'A receber'), due=sum(rows.filter(e=>inMonth(e.date)),'A pagar');
+ const showRemits=p==='visao'||p==='relatorios'||Boolean(area);
+ const sections=area?[[labels[area],area]]:propFilter!=='all'?[['Imóveis e Prédios','imoveis']]:[['Total',null],['Pessoal','pessoal'],['Engenharia / PJ','engenharia'],['Imóveis e Prédios','imoveis']];
+ const sectionSums=(list)=>sections.map(([name,key])=>[name,paymentTotals(key?byArea(list,key):list)]);
+ const dueTotals=sectionSums(rows.filter(e=>inMonth(e.date)));
+ const cashTotals=sectionSums(cash);
+ const dateLabel=esc(f.value);
+ root.innerHTML=(!storageOk?'<p role="alert">Os lançamentos locais não puderam ser lidos. Nenhum dado foi sobrescrito.</p>':'')+
+ `<div class="stats"><div class="card">Receitas recebidas<strong>${money(inc)}</strong></div><div class="card">Despesas pagas<strong>${money(exp)}</strong></div><div class="card">Resultado do mês<strong>${money(inc-exp)}</strong></div><div class="card">A receber<strong>${money(open)}</strong></div><div class="card">A pagar<strong>${money(due)}</strong></div></div>
+ <div class="card"><h2>${p==='relatorios'?'Relatório do mês · '+dateLabel:'Receitas e despesas'}</h2><p>O caixa soma somente pagamentos e recebimentos ocorridos no mês selecionado.</p><div class="chart">${[['Receitas recebidas',inc],['Despesas pagas',exp]].map(([name,v])=>`<div class="barrow"><b>${name}<span>${money(v)}</span></b><div class="bar" aria-hidden="true"><span style="width:${v/Math.max(inc,exp,1)*100}%"></span></div></div>`).join('')}</div></div>
+ ${showRemits?breakdown('Pagamentos no caixa',cashTotals,'Somente despesas pagas no mês da baixa.')+breakdown('Compras e despesas por vencimento',dueTotals,'Inclui contas pagas e a pagar. Uma compra parcelada entra pelo valor da parcela que vence no mês.'):''}
+ ${p==='visao'?window.KrugerCards.breakdown(f.value):''}
+ ${showProperty?`<div class="card"><div class="toolbar"><label>Filtrar por imóvel<select id="property-filter"><option value="all" ${propFilter==='all'?'selected':''}>${p==='imoveis'?'Todos os imóveis':'Todas as áreas'}</option><option value="unlinked" ${propFilter==='unlinked'?'selected':''}>Sem imóvel vinculado</option>${propOpts(propFilter)}</select></label>${p==='imoveis'?'<button id="add-property">Cadastrar imóvel</button>':''}</div>${findProperty(propFilter)?.address?`<p>${esc(findProperty(propFilter).address)}</p>`:''}${p==='imoveis'&&!properties.length?'<p>Cadastre um imóvel para começar a separar seus lançamentos.</p>':''}</div>`:''}
+ ${area&&(area!=='imoveis'||properties.length)?`<div class="card no-print"><h2>Novo lançamento</h2><form id="entry">${area==='imoveis'?`<label>Imóvel do lançamento<select name="propertyId" required><option value="">Selecione o imóvel</option>${propOpts(propFilter)}</select></label>`:''}<label>Descrição<input name="description" maxlength="180" required></label><label>Vencimento<input type="date" name="date" required></label><label id="entry-paid-label" hidden>Data do pagamento ou recebimento<input type="date" name="paidDate"></label><label>Valor (R$)<input name="value" inputmode="decimal" placeholder="0,00" required></label><label>Status<select name="kind"><option>Pago</option><option>Recebido</option><option>A receber</option><option>A pagar</option></select></label><label id="entry-mode">Forma do pagamento<select name="paymentMode"><option value="cash">À vista</option><option value="split">Parcelado</option></select></label><label id="entry-count" hidden>Número de parcelas<input name="installmentCount" type="number" min="2" max="120" step="1" value="2"></label><small id="entry-plan-hint" hidden></small><button type="submit">Salvar</button></form></div>`:''}${area?'<div id="status" aria-live="polite" class="no-print"></div>':''}
+ <div class="card"><h2>Lançamentos${findProperty(propFilter)?' · '+esc(findProperty(propFilter).name):propFilter==='unlinked'?' · Sem imóvel vinculado':''}</h2><div class="toolbar"><button id="print">Imprimir / salvar PDF</button><button class="secondary" id="csv">Exportar CSV</button></div><div class="scroll"><table><thead><tr><th>Descrição</th><th>Área</th>${showProperty?'<th>Imóvel</th>':''}<th>Vencimento</th><th>Data da baixa</th><th>Forma</th><th>Valor</th><th>Status</th>${area?'<th class="no-print">Ações</th>':''}</tr></thead><tbody>${rows.map(e=>`<tr><td>${esc(e.description)}</td><td>${esc(labels[e.area])}</td>${showProperty?`<td>${e.area==='imoveis'?esc(propertyName(e)):'—'}</td>`:''}<td>${brDate(e.date)}</td><td>${brDate(actual(e))}</td><td>${esc(paymentLabel(e))}</td><td>${money(e.cents)}</td><td>${esc(e.kind)}</td>${area?`<td class="no-print"><div class="toolbar">${area==='imoveis'&&properties.length?`<button type="button" class="secondary" data-property="${esc(e.id)}">${findProperty(e.propertyId)?'Alterar imóvel':'Vincular imóvel'}</button>`:''}${settled(e)?'':`<button type="button" data-settle="${esc(e.id)}">Dar baixa</button>`}<button type="button" data-delete="${esc(e.id)}" class="secondary">Excluir</button></div></td>`:''}</tr>`).join('')}</tbody></table></div>${rows.length?'':'<p>Nenhum lançamento neste mês.</p>'}</div>`;
+ const filterEl=root.querySelector('#property-filter');
+ if(filterEl)filterEl.onchange=()=>{if(p==='imoveis')propertyFilter=filterEl.value;else reportFilter=filterEl.value;render();};
+ const addProperty=root.querySelector('#add-property');
+ if(addProperty)addProperty.onclick=()=>propertyDialog();
+ root.querySelectorAll('[data-property]').forEach(b=>b.onclick=()=>{const entry=entries.find(e=>e.id===b.dataset.property&&e.area==='imoveis');if(entry)propertyDialog(entry);});
+ root.querySelector('#print').onclick=()=>window.print();
+ root.querySelector('#csv').onclick=()=>{
+    const quote=s=>{s=String(s);return '"'+(/^[=+@\-\t\r]/.test(s)?"'":"")+s.replaceAll('"','""')+'"';};
+    const out=['Descrição;Área;Imóvel;Vencimento;Data da baixa;Forma;Valor;Status',...rows.map(e=>[e.description,labels[e.area],e.area==='imoveis'?propertyName(e):'',e.date,actual(e),paymentLabel(e),(e.cents/100).toFixed(2).replace('.',','),e.kind].map(quote).join(';'))].join('\r\n');
+    const href=URL.createObjectURL(new Blob(['\ufeff'+out],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.download='kruger-'+p+'-'+f.value+'.csv';a.href=href;a.click();setTimeout(()=>URL.revokeObjectURL(href),3000);
+ };
+ if(area){
+  const form=root.querySelector('#entry');
+  if(form){
+  const paidLabel=form.querySelector('#entry-paid-label'), paidInput=form.elements.paidDate;
+  const payMode=form.elements.paymentMode, pieces=form.elements.installmentCount, hint=form.querySelector('#entry-plan-hint');
+  const syncPaid=()=>{
+   const state={kind:form.elements.kind.value}, needs=settled(state), expense=outgoing(state), split=expense&&payMode.value==='split';
+   paidLabel.hidden=!needs;paidInput.disabled=!needs;paidInput.required=needs;if(needs&&!paidInput.value)paidInput.value=today();
+   form.querySelector('#entry-mode').hidden=!expense;payMode.disabled=!expense;
+   form.querySelector('#entry-count').hidden=!split;pieces.disabled=!split;pieces.required=split;
+   hint.hidden=!split;hint.textContent=needs?'O valor é o total da compra. Só a primeira parcela será registrada como paga.':'O valor é o total da compra. O vencimento é o da primeira parcela.';
+  };
+  paidInput.max=today();form.elements.kind.addEventListener('change',syncPaid);payMode.addEventListener('change',syncPaid);syncPaid();
+  form.onsubmit=ev=>{
+    ev.preventDefault();const d=new FormData(ev.target), description=d.get('description').trim(), date=d.get('date'), value=d.get('value').trim(), kind=d.get('kind');
+    const status=root.querySelector('#status');if(!description||!iso(date)||!/^\d{1,10}([.,]\d{1,2})?$/.test(value)){status.textContent='Preencha a descrição, a data e o valor sem separador de milhar.';return;}
+    const [reais,dec='']=value.split(/[.,]/);const cents=Number(reais)*100+Number(dec.padEnd(2,'0'));if(cents<=0){status.textContent='Informe um valor maior que zero.';return;}
+    const propertyId=area==='imoveis'?d.get('propertyId'):null;if(area==='imoveis'&&!findProperty(propertyId)){status.textContent='Selecione o imóvel do lançamento.';return;}
+    const paidDate=d.get('paidDate');if(settled({kind})&&(!iso(paidDate)||paidDate>today())){status.textContent='Informe uma data de pagamento ou recebimento válida.';return;}
+    const payType=outgoing({kind})?d.get('paymentMode'):null;
+    const count=payType==='split'?Number(d.get('installmentCount')):1;
+    if(!Number.isInteger(count)||count<1||(payType==='split'&&count<2)||count>120||cents<count){status.textContent='Confira o número de parcelas e o valor da compra.';return;}
+    const groupId=count>1?crypto.randomUUID():null;
+    const added=Array.from({length:count},(_,i)=>({
+      id:crypto.randomUUID(),description,date:nextDue(date,i),kind:i===0?kind:'A pagar',
+      cents:Math.floor(cents/count)+(i<cents%count?1:0),area,...(propertyId?{propertyId}:{}),
+      ...(paidDate&&i===0?{settledAt:paidDate}:{}),...(payType?{paymentMode:payType}:{}),
+      ...(groupId?{installment:{id:groupId,number:i+1,count}}:{})
+    }));
+    if(!write([...entries,...added])){status.textContent='Não foi possível salvar neste navegador.';return;}
+    f.value=date.slice(0,7);render();root.querySelector('#status').textContent=count>1?count+' parcelas cadastradas.':'Lançamento salvo.';
+  };
+  }
+  root.querySelectorAll('[data-settle]').forEach(b=>b.onclick=()=>{
+   const entry=entries.find(e=>e.id===b.dataset.settle);
+   if(!entry||!['A pagar','A receber'].includes(entry.kind))return;
+   const receive=entry.kind==='A receber';
+   const dialog=document.createElement('dialog');
+   dialog.innerHTML=`<form class="settlement-form"><h2>Dar baixa</h2><p>${esc(entry.description)} · ${money(entry.cents)}<br>Vencimento: ${brDate(entry.date)}</p><label>Data do ${receive?'recebimento':'pagamento'}<input type="date" name="settledAt" max="${today()}" value="${today()}" required></label><p role="alert" id="settlement-error"></p><div class="toolbar"><button type="button" class="secondary">Cancelar</button><button type="submit">Confirmar baixa</button></div></form>`;
+   document.body.append(dialog);
+   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+   dialog.querySelector('button[type="button"]').onclick=()=>dialog.close();
+   dialog.querySelector('form').onsubmit=ev=>{ev.preventDefault();
+    const settledAt=new FormData(ev.target).get('settledAt');
+    const existing=entries.find(e=>e.id===entry.id);
+    const error=dialog.querySelector('#settlement-error');
+    if(!iso(settledAt)||settledAt>today()){error.textContent='Informe uma data válida, sem usar data futura.';return;}
+    if(!existing||existing.kind!==entry.kind){error.textContent='Este lançamento já foi alterado.';return;}
+    if(!write(entries.map(e=>e.id===entry.id?{...e,settledAt,kind:receive?'Recebido':'Pago'}:e))){error.textContent='Não foi possível salvar a baixa.';return;}
+    dialog.close();render();root.querySelector('#status').textContent='Baixa registrada. O relatório de caixa usa a data da baixa.';
+   };
+   dialog.showModal();
+  });
+  root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>{if(confirm('Excluir este lançamento?')){if(write(entries.filter(e=>e.id!==b.dataset.delete)))render();else root.querySelector('#status').textContent='Não foi possível salvar a alteração.';}});
+ }
+}
+f.addEventListener('change',render);window.addEventListener('hashchange',render);render();

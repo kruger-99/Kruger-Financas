@@ -1,0 +1,9 @@
+:root{color-scheme:light}
+body{background:#f4f6fa;color:#172746}
+header,nav,main{max-width:1400px;padding-left:clamp(14px,3vw,32px);padding-right:clamp(14px,3vw,32px)}
+h1 span{color:#2f5893!important}small,p,label{color:#49617f}
+button,input,select,textarea{background:#fff;color:#172746;border-color:#c9d4e6}
+button:hover,button.active{background:#1f3e67;color:#fff;border-color:#1f3e67}
+section,.tile,.donutcenter{background:#fff;border-color:#dce5f1}
+.tile strong,a{color:#245790}th,td{border-color:#dce5f1} .warn{color:#82501b}.bartrack{background:#d9e1ed}
+:focus-visible{outline:3px solid #2c6bb3;outline-offset:2px}
