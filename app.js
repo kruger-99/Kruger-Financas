@@ -163,7 +163,7 @@ function render(){
   root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>{if(confirm('Excluir este lançamento?')){if(write(entries.filter(e=>e.id!==b.dataset.delete)))render();else root.querySelector('#status').textContent='Não foi possível salvar a alteração.';}});
  }
 }
-function updateNav(){document.querySelector('aside small').textContent='V0.1.12 · Dados neste navegador';const nav=document.querySelector('nav');if(!nav.querySelector('[href="#receitas"]')){const a=document.createElement('a');a.href='#receitas';a.textContent='Receitas';nav.querySelector('[href="#engenharia"]').before(a);}nav.querySelector('[href="#engenharia"]').textContent='Krüger Engenharia';nav.querySelector('#property-nav')?.remove();nav.querySelector('[href="#imoveis"]').onclick=()=>{propertyFilter='all';if(location.hash==='#imoveis')render();};}
+function updateNav(){document.querySelector('aside small').textContent='V0.1.13 · Dados neste navegador';const nav=document.querySelector('nav');if(!nav.querySelector('[href="#receitas"]')){const a=document.createElement('a');a.href='#receitas';a.textContent='Receitas';nav.querySelector('[href="#engenharia"]').before(a);}nav.querySelector('[href="#engenharia"]').textContent='Krüger Engenharia';nav.querySelector('#property-nav')?.remove();nav.querySelector('[href="#imoveis"]').onclick=()=>{propertyFilter='all';if(location.hash==='#imoveis')render();};}
 const ledgerFilters={};
 function ledgerHTML(rows,p,area,propFilter){
  const q=ledgerFilters[p]||{order:'asc',state:'all',area:'all',property:'all'};
