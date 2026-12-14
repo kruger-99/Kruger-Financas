@@ -75,7 +75,7 @@ function render(){
  document.querySelector('#title').textContent=labels[p]; document.querySelector('#month-label').hidden=isInvest;
  document.querySelectorAll('nav a').forEach(a=>a.getAttribute('href')==='#'+p?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
  document.querySelector('#invest').hidden=!isInvest;root.hidden=isInvest;
- if(isInvest){const m=document.querySelector('#module');if(!m.hasAttribute('src'))m.src='modulos/investimentos/original.html';return;}
+ if(isInvest){document.querySelector('#invest > .info')?.remove();const m=document.querySelector('#module');if(!m.hasAttribute('src'))m.src='modulos/investimentos/original.html';return;}
  if(p==='cartoes'){window.KrugerCards.render(root,f.value);return;}
  const area=areas.includes(p)?p:null, showProperty=p==='imoveis'||p==='relatorios', propFilter=p==='imoveis'?propertyFilter:p==='relatorios'?reportFilter:'all', rows=getRows(area).filter(e=>propertyMatches(e,propFilter)&&(p!=='receitas'||!outgoing(e))); let credits=[],creditError=false;try{credits=p==='receitas'?[]:window.KrugerCards.obligations(f.value).filter(e=>(!area||e.area===area)&&propFilter==='all'&&(e.month===f.value||inMonth(actual(e))));}catch{creditError=true;} const combined=[...rows,...credits], cash=combined.filter(e=>inMonth(actual(e))), inc=sum(cash,'Recebido'), exp=sum(cash,'Pago'), open=sum(rows.filter(e=>inMonth(e.date)),'A receber'), due=sum(combined.filter(e=>e.credit?e.month===f.value:inMonth(e.date)),'A pagar');
  const showRemits=p==='visao'||p==='relatorios'||Boolean(area);
@@ -163,7 +163,7 @@ function render(){
   root.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>{if(confirm('Excluir este lançamento?')){if(write(entries.filter(e=>e.id!==b.dataset.delete)))render();else root.querySelector('#status').textContent='Não foi possível salvar a alteração.';}});
  }
 }
-function updateNav(){document.querySelector('aside small').textContent='V0.1.15 · Dados neste navegador';const nav=document.querySelector('nav');if(!nav.querySelector('[href="#receitas"]')){const a=document.createElement('a');a.href='#receitas';a.textContent='Receitas';nav.querySelector('[href="#engenharia"]').before(a);}nav.querySelector('[href="#engenharia"]').textContent='Krüger Engenharia';nav.querySelector('#property-nav')?.remove();nav.querySelector('[href="#imoveis"]').onclick=()=>{propertyFilter='all';if(location.hash==='#imoveis')render();};}
+function updateNav(){document.querySelector('aside small').textContent='V0.1.16 · Dados neste navegador';const nav=document.querySelector('nav');if(!nav.querySelector('[href="#receitas"]')){const a=document.createElement('a');a.href='#receitas';a.textContent='Receitas';nav.querySelector('[href="#engenharia"]').before(a);}nav.querySelector('[href="#engenharia"]').textContent='Krüger Engenharia';nav.querySelector('#property-nav')?.remove();nav.querySelector('[href="#imoveis"]').onclick=()=>{propertyFilter='all';if(location.hash==='#imoveis')render();};}
 const ledgerFilters={};
 function ledgerHTML(rows,p,area,propFilter){
  const q=ledgerFilters[p]||{order:'asc',state:'all',area:'all',property:'all'};
